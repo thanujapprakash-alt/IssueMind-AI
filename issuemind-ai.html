@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IssueMind AI – GitHub Issue Analyzer</title>
+<style>
+:root{--bg:#081229;--card:#101f42;--line:#24396b;--blue:#2f8cff;--ink:#e8efff;--mut:#9bafd6;--warn:#ffc24b;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif;display:flex;min-height:100vh}
+nav{width:210px;border-right:1px solid var(--line);padding:20px 12px;flex:none}
+nav h1{font-size:20px;color:var(--blue)}nav small{color:var(--mut);display:block;margin-bottom:18px}
+nav a{display:block;padding:9px 12px;border-radius:8px;color:var(--mut);text-decoration:none}
+nav a.on,nav a:hover{background:var(--card);color:var(--ink)}
+main{flex:1;padding:22px;max-width:980px;min-width:0}
+h2{font-size:26px;margin-bottom:14px}h3{font-size:16px;margin-bottom:8px}
+.demo{border:1px solid var(--warn);color:var(--warn);padding:8px 12px;border-radius:8px;margin-bottom:18px;font-size:13px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px;overflow-wrap:anywhere}
+.grid .card{margin:0}.num{font-size:32px;font-weight:700;color:var(--blue)}
+.bar{height:8px;background:var(--blue);border-radius:4px;margin:2px 0 8px}
+label{display:block;margin:10px 0 4px;color:var(--mut)}
+input,textarea,select{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
+button,.btn{background:var(--blue);color:#04102b;border:0;border-radius:8px;padding:10px 18px;font:600 15px system-ui;cursor:pointer;text-decoration:none;display:inline-block;margin:6px 6px 0 0}
+a{color:#7db8ff}ul{padding-left:18px}
+.tag{display:inline-block;border:1px solid var(--blue);border-radius:20px;padding:0 10px;margin-right:6px;font-size:13px}
+.err{color:#ff8a8a;margin-top:8px}.mut{color:var(--mut)}
+@media(max-width:700px){body{display:block}nav{width:auto;border:0;border-bottom:1px solid var(--line);padding:12px}nav a{display:inline-block;padding:6px 8px;font-size:13px}main{padding:14px}}
+#login{display:none;margin:auto;width:min(380px,92vw)}body.out{display:flex}body.out nav,body.out main{display:none}body.out #login{display:block}
+#login h1{color:var(--blue)}.alt{background:none;color:var(--ink);border:1px solid var(--line)}
+:root.light{--bg:#f2f6ff;--card:#fff;--line:#c5d3f0;--ink:#0b1739;--mut:#4a5d85;--warn:#8a5a00;color-scheme:light}.light a{color:#0a58c2}.light .err{color:#b00020}
+</style></head><body class="out">
+<div id="login" class="card"><h1>IssueMind AI</h1><p class="mut">Sign in to analyse issues.</p>
+<form id="auth"><label for="em">Email</label><input id="em" type="email" required><label for="pw">Password (6+ characters)</label><input id="pw" type="password" minlength="6" required><div class="err" id="aerr"></div><button value="in">Log in</button><button class="alt" value="up">Create account</button></form>
+<p class="mut">Demo login: the account is stored only in this browser. Do not reuse a real password.</p></div>
+<nav><h1>IssueMind AI</h1><small>AI-Powered GitHub Issue Analyzer</small>
+<a href="#dashboard">Dashboard</a><a href="#submit">Submit Issue</a><a href="#results">Analysis Results</a><a href="#duplicates">Duplicates</a><a href="#research">Research</a><a href="#history">History</a><p class="mut" id="who"></p><button class="alt" id="theme">Light / dark</button><button class="alt" id="out">Log out</button></nav>
+<main><div class="demo">Demo mode: analysis uses rules in your browser. No live Nebius AI or Tavily results.</div><div id="view"></div></main>
+<script>
+const F=[['title','Issue title'],['description','Description'],['steps','Steps to reproduce'],['expected','Expected result'],['actual','Actual result'],['os','Operating system'],['env','Browser or environment'],['error','Error message']];
+const S=[
+{title:'Login button does nothing on Safari',description:'Clicking login does not respond on Safari.',steps:'Open login page, click Login',expected:'User is signed in',actual:'Nothing happens',os:'macOS 14',env:'Safari 17',error:'TypeError: undefined is not a function'},
+{title:'App crashes when uploading large image',description:'Server crashes during image upload above 10MB.',steps:'Upload a 15MB PNG',expected:'Upload succeeds',actual:'Server crashes',os:'Ubuntu 22.04',env:'Node 20',error:'JavaScript heap out of memory'},
+{title:'Add dark mode support',description:'Feature request: please add a dark theme option.',os:'Any',env:'Chrome'},
+{title:'README install command is wrong',description:'Documentation shows npm run serve but the script does not exist.',steps:'Follow README',expected:'App starts',actual:'Missing script error',os:'Windows 11',env:'npm 10',error:'Missing script: serve'},
+{title:'CORS error when calling API',description:'Frontend cannot fetch data from the backend due to CORS policy.',steps:'Run frontend and open dashboard',expected:'Data loads',actual:'Request blocked',os:'Windows 11',env:'Chrome 126',error:'blocked by CORS policy'}];
+let H=[],cur,user='';
+const get=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
+const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const save=()=>put('issuemind:'+user,H);
+function enter(u){user=u;H=(u&&get('issuemind:'+u))||[];cur=H[0];put('issuemind-user',u);document.body.className=u?'':'out';document.querySelector('#who').textContent=u;document.querySelector('#auth').reset();show()}
+async function hash(t){if(!crypto.subtle)return btoa(unescape(encodeURIComponent(t)));return[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))].join('.')}
+const $=s=>document.querySelector(s);
+const esc=s=>String(s||'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const stop=new Set('the a an is to of and or in on when does not it for with from please be this that by at'.split(' '));
+const words=i=>new Set((F.map(f=>i[f[0]]||'').join(' ').toLowerCase().match(/[a-z]{2,}/g)||[]).filter(w=>!stop.has(w)));
+function similar(i){const a=words(i);return[...S.map(x=>[x,'Sample data']),...H.filter(r=>r.issue!==i).map(r=>[r.issue,'Your history'])].map(([x,src])=>{const b=words(x),com=[...a].filter(w=>b.has(w));return{x,src,com,p:Math.round(100*com.length/Math.sqrt(a.size*b.size||1))}}).filter(m=>m.p>=15).sort((a,b)=>b.p-a.p).slice(0,3)}
+function analyse(i){
+const t=F.map(f=>i[f[0]]||'').join(' ').toLowerCase();
+const cat=/feature request|please add|would be nice|support for/.test(t)?'Feature Request':/readme|documentation|docs|typo/.test(t)?'Documentation':/error|crash|fail|bug|broken|nothing|not |cannot|exception/.test(t)?'Bug':'Other';
+let pr='Low',why='No severe impact words were found.';
+for(const[p,re,w] of[['Critical',/data loss|security|vulnerab|leak|production down/,'Mentions security, data loss or an outage.'],['High',/crash|cannot log|login|out of memory|blocked/,'Mentions a crash or a blocked core action.'],['Medium',/error|fail|broken|wrong/,'Mentions a failure that may have a workaround.']])if(cat!=='Feature Request'&&re.test(t)){pr=p;why=w;break}
+const tips=[[/cors/,'Server CORS headers may not allow the frontend origin.','Check the Access-Control-Allow-Origin header and preflight request.'],[/memory|large|upload/,'The whole file may be held in memory.','Stream uploads and set a file size limit.'],[/undefined|null|typeerror/,'Code may use a value or method that is unavailable.','Read the stack trace and check browser support.'],[/script|install|npm/,'Instructions and package.json may be out of step.','Compare the README commands with package.json scripts.']].filter(x=>x[0].test(t));
+const ask={steps:'What exact steps reproduce this?',expected:'What did you expect to happen?',actual:'What happened instead?',os:'Which operating system and version?',env:'Which browser or runtime version?',error:'Can you paste the full error message or log?'};
+const missing=cat==='Bug'?Object.keys(ask).filter(k=>!(i[k]||'').trim()):[];
+return{issue:i,cat,pr,why,missing,qs:missing.map(k=>ask[k]),
+summary:i.title+'. '+i.description.split(/(?<=[.!?])\s/)[0],
+tech:`A ${cat.toLowerCase()} report${i.env?' from '+i.env:''}${i.os?' on '+i.os:''}${i.error?', with error: '+i.error:''}.`,
+cause:tips.map(x=>x[1]).join(' ')||'Not enough evidence to suggest a cause.',
+next:[...tips.map(x=>x[2]),'Reproduce the problem in a clean environment.','Check recent commits and related issues.'],
+keys:[...words({title:i.title,error:i.error})].slice(0,6),dup:similar(i),date:new Date().toLocaleDateString()}}
+const card=(h,b)=>`<div class="card"><h3>${h}</h3>${b}</div>`;
+const list=a=>`<ul>${a.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`;
+const none='<div class="card">No analysis yet. <a href="#submit">Analyse an issue</a> to see this page.</div>';
+const note='<p class="mut">"AI-generated suggestions are not confirmed diagnoses. Maintainers should verify all findings before taking action."</p>';
+const dups=r=>r.dup.length?r.dup.map(m=>card(`${m.p}% similar: ${esc(m.x.title)}`,`<p>Potential duplicate, not confirmed. Shared words: ${esc(m.com.join(', '))}. <span class="tag">${m.src}</span></p>`)).join(''):card('No potential duplicates','No stored issue shares enough words with this one.');
+function research(r){if(r.refs)return card('Tavily research results',r.refs.length?'<ul>'+r.refs.map(x=>`<li><a target="_blank" rel="noopener" href="${esc(x.url)}">${esc(x.title)}</a><br><span class="mut">${esc(x.snippet)}</span></li>`).join('')+'</ul><p class="mut">Compare these references with your error message and environment to guide the investigation.</p>':'Tavily returned no results.');const q=encodeURIComponent(r.keys.join(' '));return card('Search references yourself',`<p>Tavily is not connected, so there are no search results. These links open real searches for: <b>${esc(r.keys.join(', '))}</b></p><ul>${[['MDN Web Docs','https://developer.mozilla.org/en-US/search?q='],['Stack Overflow','https://stackoverflow.com/search?q='],['GitHub Issues','https://github.com/search?type=issues&q=']].map(x=>`<li><a target="_blank" rel="noopener" href="${x[1]+q}">${x[0]} search</a></li>`).join('')}</ul><p class="mut">Docs can confirm expected behaviour; similar reports may show known fixes.</p>`)}
+const V={
+dashboard(){const c={};H.forEach(r=>c[r.cat]=(c[r.cat]||0)+1);
+return`<h2>Dashboard</h2><div class="grid">${[['Issues analysed',H.length],['Still open',H.filter(r=>r.status!=='Resolved').length],['With potential duplicates',H.filter(r=>r.dup.length).length],['Incomplete reports',H.filter(r=>r.missing.length).length]].map(x=>`<div class="card"><div class="num">${x[1]}</div>${x[0]}</div>`).join('')}</div>`+
+card('Issue categories',['Bug','Feature Request','Documentation','Other'].map(k=>`${k}: ${c[k]||0}<div class="bar" style="width:${H.length?100*(c[k]||0)/H.length:0}%"></div>`).join(''))+
+card('Priority levels',['Critical','High','Medium','Low'].map(k=>{const n=H.filter(r=>r.pr===k).length;return`${k}: ${n}<div class="bar" style="width:${H.length?100*n/H.length:0}%"></div>`}).join(''))+card('Recent activity',H.length?list(H.slice(0,5).map(r=>`${r.issue.title} (${r.pr})`)):'Nothing analysed yet.')+`<a class="btn" href="#submit">Analyse New Issue</a>`},
+submit(){return`<h2>Submit Issue</h2><label>Load a sample (sample data, not from GitHub)</label><select id="sample"><option value="">Choose a sample</option>${S.map((s,n)=>`<option value="${n}">${s.title}</option>`).join('')}</select><form id="form">${F.map(([k,l])=>`<label for="${k}">${l}${k==='title'||k==='description'?' (required)':''}</label>${['description','steps','error'].includes(k)?`<textarea id="${k}" rows="3"></textarea>`:`<input id="${k}">`}`).join('')}<div class="err" id="err"></div><button>Analyse issue</button></form>`},
+results(){const r=cur;return'<h2>Analysis Results</h2>'+(!r?none:card('Analysis source',(r.live?'Nebius AI (duplicates and missing details are rule-based)':'Demo mode: rule-based, not AI')+(r.errors||[]).map(x=>`<div class="err">${esc(x)}</div>`).join(''))+card(esc(r.issue.title),`<span class="tag">${r.cat}</span><span class="tag">${r.pr} priority</span><p>${esc(r.why)} Verify before acting.</p>`)+card('Summary',esc(r.summary))+card('Technical explanation',esc(r.tech))+card('Possible cause',esc(r.cause))+card('Investigation steps',list(r.next))+card('Missing information',r.missing.length?list(r.missing.map(k=>F.find(f=>f[0]===k)[1])):'No required details are missing.')+card('Follow-up questions',r.qs.length?list(r.qs):'None.')+'<h3>Potential duplicates</h3>'+dups(r)+research(r)+note+card('Maintainer notes',`<textarea id="memo" rows="3" aria-label="Maintainer notes">${esc(r.note)}</textarea><p class="mut">Saved as you type.</p>`)+'<button id="edit">Edit and re-analyse</button><button id="exp">Download report</button><button class="alt" id="copy">Copy follow-up questions</button>')},
+duplicates(){return'<h2>Duplicate Detection</h2>'+(cur?dups(cur):none)},
+research(){return'<h2>Technical Research</h2>'+(cur?research(cur):none)},
+history(){return'<h2>Issue History</h2>'+(H.length?`<input id="find" placeholder="Search by title" aria-label="Search by title"><button id="csv">Export history (CSV)</button><select id="fil" aria-label="Filter by priority"><option value="">All priorities</option><option>Critical</option><option>High</option><option>Medium</option><option>Low</option></select><p></p>`+H.map((r,n)=>`<div class="card item" data-p="${r.pr}" data-t="${esc(r.issue.title.toLowerCase())}"><h3>${esc(r.issue.title)}</h3><span class="tag">${r.cat}</span><span class="tag">${r.pr}</span> ${r.date}<label>Status</label><select data-s="${n}">${['Open','Investigating','Resolved'].map(x=>`<option${(r.status||'Open')===x?' selected':''}>${x}</option>`).join('')}</select><button data-n="${n}">View analysis</button><button class="alt" data-d="${n}">Delete</button></div>`).join(''):none)}};
+function show(){const p=V[location.hash.slice(1)]?location.hash.slice(1):'dashboard';$('#view').innerHTML=V[p]();
+document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+p));scrollTo(0,0)}
+addEventListener('hashchange',show);
+document.addEventListener('change',e=>{if(e.target.id==='sample'&&e.target.value)F.forEach(([k])=>$('#'+k).value=S[e.target.value][k]||'')});
+document.addEventListener('click',e=>{const n=e.target.dataset.n;if(n!==undefined){cur=H[n];location.hash='results'}});
+function filter(){const q=$('#find').value.toLowerCase(),p=$('#fil').value;document.querySelectorAll('.item').forEach(c=>c.style.display=c.dataset.t.includes(q)&&(!p||c.dataset.p===p)?'':'none')}
+document.addEventListener('input',e=>{if(['find','fil'].includes(e.target.id))filter()});
+document.addEventListener('change',e=>{const n=e.target.dataset.s;if(n!==undefined){H[n].status=e.target.value;save()}});
+document.addEventListener('click',e=>{const t=e.target;
+if(t.id==='out'){location.hash='';enter('')}
+if(t.dataset.d!==undefined&&confirm('Delete this analysis?')){const[x]=H.splice(t.dataset.d,1);if(x===cur)cur=H[0];save();show()}
+if(t.id==='copy')navigator.clipboard.writeText(cur.qs.join('\n')||'No follow-up questions.').then(()=>t.textContent='Copied');
+if(t.id==='exp'){const m=`# ${cur.issue.title}\n\n${cur.live?'Source: Nebius AI':'Demo mode (rule-based, not AI)'}\nCategory: ${cur.cat}\nPriority: ${cur.pr}\n\n${cur.summary}\n\nPossible cause: ${cur.cause}\n\nSteps:\n- ${cur.next.join('\n- ')}\n\nQuestions:\n- ${cur.qs.join('\n- ')||'None'}\n\nVerify all findings before acting.`;const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([m],{type:'text/markdown'}));l.download='issue-report.md';l.click()}});
+document.addEventListener('submit',async e=>{e.preventDefault();
+if(e.target.id==='auth'){const u=$('#em').value.trim().toLowerCase(),up=e.submitter&&e.submitter.value==='up',all=get('issuemind-accounts')||{},h=await hash(u+':'+$('#pw').value),err=$('#aerr');
+if(up&&all[u]){err.textContent='This email already has an account. Choose Log in.';return}
+if(!up&&all[u]!==h){err.textContent='Wrong email or password. New here? Choose Create account.';return}
+all[u]=h;put('issuemind-accounts',all);err.textContent='';enter(u);return}const i={};F.forEach(([k])=>i[k]=$('#'+k).value.trim().slice(0,4000));
+if(i.title.length<5||i.description.length<10){$('#err').textContent='Enter a title (5+ characters) and a description (10+ characters).';return}
+const b=e.target.querySelector('button');b.disabled=true;b.textContent='Analysing…';
+const r=analyse(i),who=user;
+(async()=>{if(location.protocol.startsWith('http'))try{const res=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(i)});if(!res.ok)throw 0;const d=await res.json();Object.assign(r,d.ai||{});r.refs=d.refs;r.live=!!d.ai;r.errors=d.errors}catch(x){r.errors=['Could not reach the backend.']}
+if(user!==who)return;cur=r;H.unshift(r);H=H.slice(0,50);save();b.disabled=false;b.textContent='Analyse issue';location.hash='results'})()});
+if(get('issuemind-light'))document.documentElement.className='light';
+document.addEventListener('input',e=>{if(e.target.id==='memo'){cur.note=e.target.value;save()}});
+document.addEventListener('click',e=>{const id=e.target.id;
+if(id==='theme')put('issuemind-light',document.documentElement.classList.toggle('light'));
+if(id==='edit'){const i=cur.issue;location.hash='submit';setTimeout(()=>F.forEach(([k])=>$('#'+k).value=i[k]||''),50)}
+if(id==='csv'){const c=v=>'"'+String(v||'').replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';const rows=[['Title','Category','Priority','Status','Date','Notes'],...H.map(r=>[r.issue.title,r.cat,r.pr,r.status||'Open',r.date,r.note])];const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([rows.map(r=>r.map(c).join(',')).join('\n')],{type:'text/csv'}));l.download='issue-history.csv';l.click()}});
+enter(get('issuemind-user')||'');
+if(location.protocol.startsWith('http'))fetch('/api/status').then(r=>r.json()).then(k=>{document.querySelector('.demo').textContent=k.nebius&&k.tavily?'Live mode: Nebius AI and Tavily keys are configured.':k.nebius?'Partial mode: Nebius key set, no Tavily key.':k.tavily?'Partial mode: Tavily key set, analysis is rule-based.':'Demo mode: no API keys configured. No live Nebius AI or Tavily results.'}).catch(()=>{});
+</script></body></html>
